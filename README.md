@@ -62,7 +62,7 @@ leo-video-skills/
 克隆本仓库后运行一键安装脚本（自动软链接到 `~/.gemini/config/skills/`、`~/.agents/skills/`，若存在 `~/.claude/skills/` 也会同步链接）：
 
 ```bash
-git clone https://github.com/<your-username>/leo-video-skills.git
+git clone https://github.com/threerocks/leo-video-skills.git
 cd leo-video-skills
 chmod +x install.sh
 ./install.sh
