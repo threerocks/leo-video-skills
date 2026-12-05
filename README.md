@@ -2,6 +2,8 @@
 
 一站式个人视频生产与多平台抗风控自动化发布 Agent Skills 仓库（`@leo_xiaolei`），覆盖 **「横版 16:9 长视频」** 与 **「竖版 3:4 短视频」** 两条完整内容产线。
 
+> 📋 **完整双版本剪辑与多平台发布计划 / SOP / 作品看板**：详见根目录 [PUBLISH_PLAYBOOK.md](./PUBLISH_PLAYBOOK.md)
+
 ---
 
 ## 双线视频矩阵架构（5 个 Skills）
