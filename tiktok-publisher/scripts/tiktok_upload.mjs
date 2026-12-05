@@ -325,9 +325,9 @@ async function main() {
       await humanPause(3000, 4500);
     }
 
-    // Wait for caption editor (Draft.js / Lexical contenteditable)
-    const editorSel = '.public-DraftEditor-content, div[contenteditable="true"][role="textbox"], div[contenteditable="true"]';
-    if (!(await waitForSelector(cdp, sid, editorSel, 30000))) {
+    // Wait for caption editor (Draft.js / Lexical contenteditable; large files may take 30-60s)
+    const editorSel = '.public-DraftEditor-content, div[contenteditable="true"][role="combobox"], div[contenteditable="true"]';
+    if (!(await waitForSelector(cdp, sid, editorSel, 90000))) {
       throw new Error('TikTok Studio caption editor did not appear after selecting video.');
     }
     await cdp.screenshot(sid, path.join(args.screenshotDir, '01_upload_form.png'));
@@ -379,25 +379,47 @@ async function main() {
       }
     }
 
-    // Scroll down with real mouse wheel so bottom action buttons are naturally in view
-    await cdp.wheelScroll(sid, 640, 500, 550);
-    await humanPause(600, 1000);
-    await cdp.screenshot(sid, path.join(args.screenshotDir, '03_form_filled.png'));
+    // Helper to scroll down with real mouse wheel until a button label enters viewport
+    const scrollToButtonText = async (labels, maxScrolls = 8) => {
+      for (let i = 0; i < maxScrolls; i++) {
+        const hit = await findVisibleRectByText(cdp, sid, labels, { exact: true });
+        if (hit && hit.top > 20 && hit.bottom < 890) return hit;
+        await cdp.wheelScroll(sid, 640, 500, 480);
+        await humanPause(350, 600);
+      }
+      return findVisibleRectByText(cdp, sid, labels, { exact: true });
+    };
 
     // 4. Save Draft vs Post
     if (job.mode === 'form-only') {
+      await cdp.wheelScroll(sid, 640, 500, 550);
+      await cdp.screenshot(sid, path.join(args.screenshotDir, '03_form_filled.png'));
       console.log('[step] Mode=form-only -> leaving TikTok Studio form open for manual review.');
     } else if (job.mode === 'draft') {
-      const draftBtn = await findVisibleRectByText(cdp, sid, ['Save draft', '保存草稿'], { exact: true });
+      const draftBtn = await scrollToButtonText(['Save draft', '保存草稿']);
+      await cdp.screenshot(sid, path.join(args.screenshotDir, '03_form_filled.png'));
       if (!draftBtn) {
         throw new Error('TikTok Studio "Save draft / 保存草稿" button not found.');
       }
       console.log('[step] Clicking Save draft...');
       await cdp.clickRect(sid, draftBtn);
       await humanPause(2500, 3800);
+      // Handle optional confirmation dialog ("Save" / "Confirm") if TikTok pops one up
+      const confirmDraft = await findVisibleRectByText(cdp, sid, ['Save', 'Confirm', '确认'], { exact: true });
+      if (confirmDraft) {
+        await cdp.clickRect(sid, confirmDraft);
+      }
+      // Wait up to 12s for redirect to /content or draft confirmation toast
+      for (let w = 0; w < 20; w++) {
+        const curUrl = await cdp.evalReadOnly(sid, 'location.href');
+        if (curUrl.includes('/content')) break;
+        await sleep(600);
+      }
+      await humanPause(800, 1200);
       await cdp.screenshot(sid, path.join(args.screenshotDir, '04_after_draft.png'));
     } else if (job.mode === 'post') {
-      const postBtn = await findVisibleRectByText(cdp, sid, ['Post', '发布'], { exact: true });
+      const postBtn = await scrollToButtonText(['Post', '发布']);
+      await cdp.screenshot(sid, path.join(args.screenshotDir, '03_form_filled.png'));
       if (!postBtn) {
         throw new Error('TikTok Studio "Post / 发布" button not found.');
       }

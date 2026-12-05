@@ -80,8 +80,9 @@ description: >-
 - 铺底轻快 Lo-Fi / 节奏感 BGM，口播期闪避至 `-27dB`，Hook 切入与金句弹卡配清脆 `pop` / `whoosh` 音效。
 
 ### 第 5 步：3:4（1080×1440）硬件渲染与内嵌封面
-- 使用 Node 22 + Headless Chrome CDP 渲染矢量级透明 PNG（顶部标题栏、大号磨砂双语字幕、金句弹卡、进度条）+ FFmpeg VideoToolbox 硬件编码（`1080×1440`，`yuv420p`，`h264_videotoolbox`，码率 `10M–14M`，`+faststart`）。
-- 自动将定稿 `封面_3x4.jpg` 写入 MP4 `attached_pic` 缩略图。
+- **零 `libass` 依赖的极速引擎（已内置脚本 [scripts/render_3x4_short.mjs](./scripts/render_3x4_short.mjs)）**：使用独立临时 Headless Chrome CDP 批量渲染矢量级透明 PNG（顶部标题栏、圆角视频窗蒙版、动态进度条、大号磨砂双语字幕胶囊或核心要点速查卡）+ FFmpeg VideoToolbox 硬件编码（`1080×1440`，`yuv420p`，`h264_videotoolbox -b:v 10M -allow_sw 1`，`+faststart`）。
+- **首帧零黑场铁律**：短视频 `t = 0.0s` 禁止加黑场淡入（否则在 X / TikTok 自动播放信息流里会闪黑一下），直接全亮出画；仅在片尾保留 `0.30s` 柔滑淡出。
+- 自动将定稿 `封面_3x4.jpg` 写入 MP4 `attached_pic` 缩略图，并输出 6 帧质检拼图。
 
 ### 第 6 步：6 帧竖屏安全区质检 + 交付 `短视频发布信息.md`
 1. 抽取 6 个关键时间点（0s Hook、中段口播/课件、金句弹卡、景别切换、结尾 CTA）拼成质检图并叠加 **TikTok / X 安全区参考线**目检，确认字幕、人物与卡片零遮挡、总时长合规。

@@ -42,12 +42,15 @@ leo-video-skills/
 ├── README.md
 ├── LICENSE                                  # MIT License
 ├── install.sh                               # 一键软链接安装全部 5 个 Skills
+├── scripts/
+│   └── cdp_bridge.mjs                       # 持久化 Chrome CDP 桥接（一天仅需点一次「允许」，三平台免弹窗连发）
 ├── leo-video-editor/                        # [剪辑] 16:9 横版长视频剪辑 + 双语字幕 + 16:9/4:3 双封面
 │   ├── SKILL.md
 │   └── references/
 ├── leo-short-video-editor/                  # [剪辑] 3:4 竖版短视频剪辑（≤3min推荐/≤6min上限）+ 3:4 封面
 │   ├── SKILL.md
-│   └── references/
+│   ├── references/
+│   └── scripts/ (render_3x4_short.mjs)      # 零 libass 依赖，Chrome CDP 透明磨砂字幕 + VideoToolbox 极速出片
 ├── youtube-studio-publisher/                # [发布] YouTube Studio 抗风控原生键鼠自动发布
 │   ├── SKILL.md
 │   ├── references/
@@ -92,11 +95,13 @@ node youtube-studio-publisher/scripts/youtube_upload.mjs \
   --import-endscreen "latest" \
   --visibility unlisted
 
-# B 站创作中心（自动适配 80 字标题与 10 个标签，默认安全存草稿）
+# 可选（强烈推荐）：先启动持久化 CDP 桥接，只需在 Chrome 点一次「允许」，后续连发三平台零弹窗
+node scripts/cdp_bridge.mjs &
+
+# B 站创作中心（默认严守 4:3 主封面铁律、自动适配 80 字标题与 10 个标签，默认安全存草稿）
 node bilibili-publisher/scripts/bilibili_upload.mjs \
   --output-dir ~/video/x-1/output \
-  --category "科技" \
-  --sub-category "计算机技术" \
+  --category "人工智能" \
   --mode draft
 ```
 

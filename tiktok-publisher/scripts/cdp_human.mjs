@@ -173,6 +173,8 @@ export class HumanCDPClient {
   constructor(options = {}) {
     this.port = options.port || null;
     this.wsUrl = options.wsUrl || null;
+    this.bridgePort = parseInt(process.env.LEO_CDP_BRIDGE_PORT || '3457', 10);
+    this.bridgeUrl = null;
     this.timeoutMs = options.timeoutMs || 45000;
     this.ws = null;
     this.cmdId = 0;
@@ -182,7 +184,27 @@ export class HumanCDPClient {
   }
 
   async connect() {
+    if (this.bridgeUrl) return;
     if (this.ws && this.ws.readyState === 1) return;
+
+    // Prefer persistent local cdp_bridge daemon (avoids repeated Chrome "Allow" prompts)
+    if (!this.wsUrl && !this.port) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${this.bridgePort}/health`, {
+          signal: AbortSignal.timeout(800),
+        });
+        if (res.ok) {
+          const h = await res.json();
+          if (h?.status === 'ok') {
+            this.bridgeUrl = `http://127.0.0.1:${this.bridgePort}`;
+            return;
+          }
+        }
+      } catch {
+        // Bridge not running; fall back to direct WebSocket
+      }
+    }
+
     const url = this.wsUrl || (await discoverChromeWsUrl(this.port));
     const WS = globalThis.WebSocket;
     if (!WS) {
@@ -258,7 +280,21 @@ export class HumanCDPClient {
     }
   }
 
-  send(method, params = {}, sessionId = null) {
+  async send(method, params = {}, sessionId = null) {
+    if (this.bridgeUrl) {
+      const res = await fetch(`${this.bridgeUrl}/cdp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method, params, sessionId }),
+        signal: AbortSignal.timeout(this.timeoutMs + 15000),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(`CDP ${method}: ${data.error || res.statusText}`);
+      }
+      return data.result;
+    }
+
     return new Promise((resolve, reject) => {
       if (!this.ws || this.ws.readyState !== 1) {
         return reject(new Error('CDP WebSocket is not connected'));
@@ -506,7 +542,7 @@ export class HumanCDPClient {
     let remaining = Math.abs(totalDeltaY);
 
     while (remaining > 0) {
-      const step = Math.min(remaining, randInt(110, 220));
+      const step = Math.min(remaining, randInt(320, 480));
       remaining -= step;
       await this.send(
         'Input.dispatchMouseEvent',
@@ -520,23 +556,24 @@ export class HumanCDPClient {
         },
         sessionId
       );
-      await sleep(randHuman(35, 85));
+      await sleep(randHuman(18, 36));
     }
-    await sleep(randHuman(180, 360));
+    await sleep(randHuman(100, 180));
   }
 
   /**
    * Read-only lookup of an element's viewport bounding box.
    * If outside the visible container bounds, scrolls naturally using real mouseWheel!
    */
-  async getRectAndScrollIntoView(sessionId, selector, { containerSelector = null, timeoutMs = 20000 } = {}) {
+  async getRectAndScrollIntoView(sessionId, selector, { containerSelector = null, timeoutMs = 35000 } = {}) {
     const deadline = Date.now() + timeoutMs;
     let scrolls = 0;
     while (Date.now() < deadline && scrolls < 26) {
       const info = await this.evalReadOnly(
         sessionId,
         `(() => {
-          const el = document.querySelector(${JSON.stringify(selector)});
+          const els = Array.from(document.querySelectorAll(${JSON.stringify(selector)}));
+          const el = els.find(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; }) || els[0];
           if (!el) return null;
           const r = el.getBoundingClientRect();
           const c = ${containerSelector ? `document.querySelector(${JSON.stringify(containerSelector)})` : 'null'};

@@ -29,8 +29,9 @@ function parseArgs(argv) {
     tags: [],
     type: 'original', // original (自制) | repost (转载)
     repostSource: '',
-    category: '科技',
-    subCategory: '计算机技术',
+    declaration: '内容无需标注', // 2026 Bilibili required field: * 创作声明
+    category: '人工智能',
+    subCategory: '',
     mode: 'draft', // draft | publish | form-only
     confirmPublish: false,
     schedule: '', // "YYYY-MM-DD HH:MM"
@@ -243,17 +244,90 @@ async function findVisibleRectByText(cdp, sid, textPattern, { exact = false, roo
   );
 }
 
+async function waitForCoverModalClosed(cdp, sid, timeoutMs = 18000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const stillOpen = await findVisibleRectByText(cdp, sid, '封面制作', { exact: true });
+    if (!stillOpen) return true;
+    await sleep(500);
+  }
+  return false;
+}
+
+async function clickCoverSubmitAndWait(cdp, sid) {
+  const submitSel = '.cover-editor-button .button.submit';
+  for (let round = 0; round < 3; round++) {
+    // Wait if button currently says "制作中..."
+    for (let w = 0; w < 20; w++) {
+      const txt = await cdp.evalReadOnly(
+        sid,
+        `(document.querySelector(${JSON.stringify(submitSel)})?.textContent || '').trim()`
+      );
+      if (!txt) return true; // modal already closed!
+      if (!txt.includes('制作中')) break;
+      await sleep(600);
+    }
+
+    const stillOpen = await findVisibleRectByText(cdp, sid, '封面制作', { exact: true });
+    if (!stillOpen) return true;
+
+    const btnExists = await cdp.evalReadOnly(sid, `Boolean(document.querySelector(${JSON.stringify(submitSel)}))`);
+    if (btnExists) {
+      console.log(`[step] Clicking cover modal submit (${submitSel})...`);
+      await cdp.clickSelector(sid, submitSel);
+    } else {
+      const doneBtn = await findVisibleRectByText(cdp, sid, '完成', { exact: true });
+      if (doneBtn) await cdp.clickRect(sid, doneBtn);
+    }
+    await humanPause(1500, 2200);
+
+    // Handle secondary "确认同步" popup if it appears
+    const syncBtn = await findVisibleRectByText(cdp, sid, '确认同步', { exact: true });
+    if (syncBtn) {
+      console.log('[step] Clicking secondary cover sync confirmation (确认同步)...');
+      await cdp.clickRect(sid, syncBtn);
+      await humanPause(1400, 2000);
+      continue; // loop around to click 完成 a 2nd time
+    }
+
+    if (await waitForCoverModalClosed(cdp, sid, 12000)) {
+      return true;
+    }
+  }
+  return waitForCoverModalClosed(cdp, sid, 8000);
+}
+
 async function uploadCoverImage(cdp, sid, coverPath, screenshotDir) {
+  // Handle already-open secondary sync confirmation dialog ("确认同步")
+  const syncAlreadyOpen = await findVisibleRectByText(cdp, sid, '确认同步', { exact: true });
+  if (syncAlreadyOpen) {
+    console.log('[step] Confirming open cover sync dialog (确认同步)...');
+    await cdp.clickRect(sid, syncAlreadyOpen);
+    await humanPause(1400, 2000);
+  }
+
+  // If cover editor modal ("封面制作") is already open, submit & close it cleanly
+  const editorAlreadyOpen = await findVisibleRectByText(cdp, sid, '封面制作', { exact: true });
+  if (editorAlreadyOpen) {
+    await clickCoverSubmitAndWait(cdp, sid);
+    await humanPause(800, 1200);
+    console.log('[ok] Cover editor closed and saved.');
+    return true;
+  }
+
   console.log(`[step] Uploading Bilibili cover: ${path.basename(coverPath)}...`);
-  const triggerSel = '.cover-upload-mask, .bcc-upload-wrapper, .cover-content-upload, .cover-main-img';
+  const triggerSel = '.cover-empty-pill, .cover-slot, .cover-upload-mask, .bcc-upload-wrapper, .cover-content-upload';
   if (await waitForSelector(cdp, sid, triggerSel, 6000)) {
     await cdp.clickSelector(sid, triggerSel);
-    await humanPause(900, 1500);
+    await humanPause(1000, 1600);
   } else {
-    const rect = await findVisibleRectByText(cdp, sid, '更改封面') || await findVisibleRectByText(cdp, sid, '上传封面');
+    const rect =
+      (await findVisibleRectByText(cdp, sid, '添加封面')) ||
+      (await findVisibleRectByText(cdp, sid, '更改封面')) ||
+      (await findVisibleRectByText(cdp, sid, '上传封面'));
     if (rect) {
       await cdp.clickRect(sid, rect);
-      await humanPause(900, 1500);
+      await humanPause(1000, 1600);
     }
   }
 
@@ -268,19 +342,13 @@ async function uploadCoverImage(cdp, sid, coverPath, screenshotDir) {
   const imgInputSel = 'input[type=file][accept*="image"], input[type=file][accept*=".png"], input[type=file][accept*=".jpg"]';
   if (await waitForSelector(cdp, sid, imgInputSel, 6000)) {
     await cdp.setFiles(sid, imgInputSel, [coverPath]);
-    await humanPause(1800, 2600);
+    await humanPause(2000, 2800);
     await cdp.screenshot(sid, path.join(screenshotDir, '02_cover_modal.png'));
 
-    // Click "完成" button inside cover cropper modal
-    const doneBtn =
-      (await findVisibleRectByText(cdp, sid, '完成', { exact: true })) ||
-      (await findVisibleRectByText(cdp, sid, '确认', { exact: true }));
-    if (doneBtn) {
-      await cdp.clickRect(sid, doneBtn);
-      await humanPause(1200, 1800);
-      console.log('[ok] Cover uploaded and confirmed.');
-      return true;
-    }
+    await clickCoverSubmitAndWait(cdp, sid);
+    await humanPause(900, 1400);
+    console.log('[ok] Cover uploaded and confirmed.');
+    return true;
   }
 
   console.warn('[warn] Cover upload input or confirm button not found; please verify in screenshot.');
@@ -294,7 +362,16 @@ async function selectCategory(cdp, sid, category, subCategory) {
     return false;
   }
 
-  console.log(`[step] Selecting category: ${category} -> ${subCategory}...`);
+  const curCat = await cdp.evalReadOnly(
+    sid,
+    `(document.querySelector(${JSON.stringify(triggerSel)})?.textContent || '').trim()`
+  );
+  if (curCat === category || (subCategory && curCat.includes(subCategory))) {
+    console.log(`[ok] Category already set to: ${curCat}`);
+    return true;
+  }
+
+  console.log(`[step] Selecting category: ${category}${subCategory ? ` -> ${subCategory}` : ''}...`);
   await cdp.clickSelector(sid, triggerSel);
   await humanPause(700, 1100);
 
@@ -309,11 +386,10 @@ async function selectCategory(cdp, sid, category, subCategory) {
     if (subRect) {
       await cdp.clickRect(sid, subRect);
       await humanPause(500, 900);
-      console.log(`[ok] Category set to ${category} / ${subCategory}.`);
-      return true;
     }
   }
-  return false;
+  console.log(`[ok] Category selected.`);
+  return true;
 }
 
 async function main() {
@@ -368,39 +444,87 @@ async function main() {
       sid = tab.sessionId;
       createdTab = true;
       await cdp.activateTab(targetId, sid);
-      await humanPause(1800, 2600);
+      await humanPause(2000, 3000);
+    }
 
-      // Select video file via native DOM.setFileInputFiles
+    // Check if metadata form is already open; otherwise assign video file on upload landing view
+    const titleSel = '.video-title input.input-val, input[placeholder*="标题"], input[maxlength="80"]';
+    const formAlreadyOpen = await cdp.evalReadOnly(
+      sid,
+      `Boolean(document.querySelector(${JSON.stringify(titleSel)}))`
+    );
+
+    if (!formAlreadyOpen) {
       const videoInputSel = 'input[type=file][name="buploader"][accept*=".mp4"], input[type=file][accept*=".mp4"]';
-      const hasInput = await waitForSelector(cdp, sid, videoInputSel, 15000);
+      const hasInput = await waitForSelector(cdp, sid, videoInputSel, 35000);
       if (!hasInput) {
         throw new Error('Bilibili video upload input not found. Please make sure you are logged into member.bilibili.com.');
       }
       console.log(`[upload] Selecting video file: ${job.video}`);
       await cdp.setFiles(sid, videoInputSel, [job.video]);
-      await humanPause(2500, 3800);
+      await humanPause(3000, 4500);
     }
 
     // Wait for Bilibili video metadata form
-    const titleSel = '.video-title input.input-val, input[placeholder*="标题"], input[maxlength="80"]';
-    if (!(await waitForSelector(cdp, sid, titleSel, 25000))) {
+    if (!(await waitForSelector(cdp, sid, titleSel, 30000))) {
       throw new Error('Bilibili metadata form (title input) did not appear after selecting video.');
     }
     await cdp.screenshot(sid, path.join(args.screenshotDir, '01_form_ready.png'));
 
-    // 1. Cover
-    if (job.cover) {
-      await uploadCoverImage(cdp, sid, job.cover, args.screenshotDir);
+    // 1. Cover (prefer 4:3 cover for Bilibili primary feed card; skip if already uploaded on resume)
+    const chosenCover = args.cover ? job.cover : (job.cover4x3 || job.cover);
+    const coverAlreadySet = await cdp.evalReadOnly(
+      sid,
+      `Boolean(document.querySelector('.cover-img') && !document.querySelector('.cover-empty'))`
+    );
+    const modalStillOpen = await findVisibleRectByText(cdp, sid, '封面制作', { exact: true });
+    if (chosenCover && (modalStillOpen || !(args.resumeTarget && coverAlreadySet))) {
+      await uploadCoverImage(cdp, sid, chosenCover, args.screenshotDir);
+    } else if (coverAlreadySet) {
+      console.log('[ok] Cover already set on resumed tab; skipping re-upload.');
     }
 
-    // 2. Title
+    // 2. Title (verify focus + verify replacement)
     if (job.title) {
-      console.log(`[step] Typing title (${job.title.length} chars)...`);
-      await cdp.clickSelector(sid, titleSel);
-      await humanPause(250, 450);
-      await cdp.selectAllAndClear(sid);
-      await cdp.typeText(sid, job.title, { fastPasteLong: false });
-      await humanPause(450, 850);
+      const curTitle = await cdp.evalReadOnly(
+        sid,
+        `(document.querySelector(${JSON.stringify(titleSel)})?.value || '').trim()`
+      );
+      if (curTitle === job.title) {
+        console.log('[ok] Title already matches; skipping.');
+      } else {
+        console.log(`[step] Typing title (${job.title.length} chars)...`);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await cdp.clickSelector(sid, titleSel);
+          await humanPause(250, 450);
+          const focused = await cdp.evalReadOnly(
+            sid,
+            `document.activeElement === document.querySelector(${JSON.stringify(titleSel)})`
+          );
+          if (focused) break;
+        }
+        await cdp.selectAllAndClear(sid);
+        await cdp.send('Input.insertText', { text: job.title }, sid);
+        await humanPause(500, 900);
+      }
+    }
+
+    // 2.5. 2026 Required field: 创作声明 (e.g. 内容无需标注)
+    const declSel = 'input[placeholder*="创作声明"]';
+    if (await waitForSelector(cdp, sid, declSel, 3000)) {
+      const curDecl = await cdp.evalReadOnly(sid, `(document.querySelector(${JSON.stringify(declSel)})?.value || '').trim()`);
+      if (curDecl && curDecl.includes(args.declaration)) {
+        console.log(`[ok] 创作声明 already set to: ${curDecl}`);
+      } else {
+        console.log(`[step] Setting 创作声明 -> ${args.declaration}...`);
+        await cdp.clickSelector(sid, declSel);
+        await humanPause(600, 1000);
+        const optRect = await findVisibleRectByText(cdp, sid, args.declaration, { exact: true });
+        if (optRect) {
+          await cdp.clickRect(sid, optRect);
+          await humanPause(450, 800);
+        }
+      }
     }
 
     // 3. Copyright Type (自制 / 转载)
@@ -417,22 +541,49 @@ async function main() {
       await selectCategory(cdp, sid, job.category, job.subCategory);
     }
 
-    // 5. Tags (up to 10)
-    const tagSel = '.tag-input-wrp input.input-val, input[placeholder*="Enter创建标签"], input[placeholder*="标签"]';
+    // 5. Tags (up to 10; skip existing tags, insert each cleanly + pause + Enter)
+    const tagSel = 'input[placeholder*="按回车键Enter创建标签"], .tag-input-wrp input.input-val, input[placeholder*="标签"]';
     if (job.tags.length > 0 && (await waitForSelector(cdp, sid, tagSel, 6000))) {
-      console.log(`[step] Typing ${job.tags.length} tags...`);
-      await cdp.clickSelector(sid, tagSel);
-      await humanPause(250, 450);
-      for (const tag of job.tags) {
-        await cdp.typeText(sid, tag, { fastPasteLong: false });
-        await humanPause(100, 220);
-        await cdp.pressKey(sid, 'Enter');
-        await humanPause(160, 340);
+      const existingTags = await cdp.evalReadOnly(
+        sid,
+        `Array.from(document.querySelectorAll('.label-item-v2-content, .tag-pre-wrp span')).map(e => (e.textContent || '').trim().toLowerCase()).filter(Boolean)`
+      );
+      const remaining = job.tags.filter((t) => !existingTags.includes(t.toLowerCase()));
+      const maxToAdd = Math.max(0, 10 - existingTags.length);
+      const toAdd = remaining.slice(0, maxToAdd);
+      if (toAdd.length > 0) {
+        console.log(`[step] Typing ${toAdd.length} tags (existing: ${existingTags.length})...`);
+        await cdp.clickSelector(sid, tagSel);
+        await humanPause(250, 450);
+        for (const tag of toAdd) {
+          // Only clear if input is non-empty (Backspace on empty input deletes previous tag chip!)
+          const curVal = await cdp.evalReadOnly(
+            sid,
+            `(document.querySelector(${JSON.stringify(tagSel)})?.value || '').trim()`
+          );
+          if (curVal) {
+            await cdp.selectAllAndClear(sid);
+          }
+          await cdp.send('Input.insertText', { text: tag }, sid);
+          await humanPause(400, 650);
+          await cdp.pressKey(sid, 'Enter');
+          await humanPause(450, 700);
+          const leftover = await cdp.evalReadOnly(
+            sid,
+            `(document.querySelector(${JSON.stringify(tagSel)})?.value || '').trim()`
+          );
+          if (leftover) {
+            await cdp.pressKey(sid, 'Enter');
+            await humanPause(350, 550);
+          }
+        }
+      } else {
+        console.log(`[ok] Tags already populated (${existingTags.length}/10).`);
       }
     }
 
     // 6. Description (Quill editor or textarea)
-    const descSel = '.desc-text .ql-editor, .archive-info-editor .ql-editor, textarea[placeholder*="简介"]';
+    const descSel = '.ql-editor, .desc-text .ql-editor, textarea[placeholder*="简介"]';
     if (job.description && (await waitForSelector(cdp, sid, descSel, 6000))) {
       console.log(`[step] Typing description (${job.description.length} chars)...`);
       await cdp.clickSelector(sid, descSel);
