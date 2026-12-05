@@ -2,7 +2,13 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
-SKILLS=("leo-video-editor" "youtube-studio-publisher")
+SKILLS=(
+  "leo-video-editor"
+  "leo-short-video-editor"
+  "youtube-studio-publisher"
+  "bilibili-publisher"
+  "tiktok-publisher"
+)
 
 TARGETS=(
   "$HOME/.gemini/config/skills"
@@ -28,4 +34,4 @@ for target_dir in "${TARGETS[@]}"; do
 done
 
 echo ""
-echo "Done! Installed skills: ${SKILLS[*]}"
+echo "Done! Installed ${#SKILLS[@]} skills: ${SKILLS[*]}"
